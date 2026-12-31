@@ -85,6 +85,10 @@ https://YOUR-SITE/api/webhooks/paystack
 
 Webhooks handle Case Pass renewals, cancellations and refunds. The return page after paying works without them.
 
+## 5b. Switch on analytics
+
+Vercel → project → **Analytics** → **Enable** (free, cookie-free page views). Game events go to Supabase once the analytics migration is applied; see [11-ANALYTICS](11-ANALYTICS.md).
+
 ## 6. Check the live site
 
 On your phone and a computer:

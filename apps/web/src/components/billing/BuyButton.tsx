@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { flush as flushAnalytics, track } from '@/lib/analytics/track';
 
 type Props = {
   productId: string;
@@ -48,6 +49,9 @@ export function BuyButton({
         message?: string;
       } | null;
       if (reply?.ok && reply.url) {
+        if (currency === 'NGN' || currency === 'USD')
+          track({ name: 'checkout_start', props: { productId, currency } });
+        flushAnalytics(); // the page is about to change
         window.location.href = reply.url;
         return;
       }

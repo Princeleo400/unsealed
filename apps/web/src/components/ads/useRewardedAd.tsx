@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdReward } from '@/lib/view-types';
 import { Modal } from '@/components/player/Overlays';
 import { AdBlockedNotice } from './AdBlockedNotice';
+import { track } from '@/lib/analytics/track';
 import { showRewardedAd } from './rewarded';
 
 const TEST_AD_SECONDS = 5;
@@ -54,6 +55,8 @@ export function useRewardedAd() {
 
   const watch = useCallback(
     async (context: {
+      /** Where the video was asked for, for analytics. */
+      placement: 'coin' | 'bonus';
       /** For the ad blocker screen, read as "how we keep … free": "coins", "Bonus Briefs". */
       reward: string;
       signedIn?: boolean;
@@ -61,9 +64,21 @@ export function useRewardedAd() {
       setLoading(true);
       const outcome = await showRewardedAd();
       setLoading(false);
-      if (outcome.status === 'rewarded') return outcome;
-      if (outcome.status === 'closed') return { status: 'stopped' };
+      const log = (result: 'rewarded' | 'no_fill' | 'stopped' | 'blocked') =>
+        track({
+          name: 'ad_watch',
+          props: { placement: context.placement, outcome: result },
+        });
+      if (outcome.status === 'rewarded') {
+        log(outcome.reward.provider === 'no-fill' ? 'no_fill' : 'rewarded');
+        return outcome;
+      }
+      if (outcome.status === 'closed') {
+        log('stopped');
+        return { status: 'stopped' };
+      }
       if (outcome.status === 'blocked') {
+        log('blocked');
         setBlocked(context);
         return { status: 'blocked' };
       }
@@ -71,6 +86,7 @@ export function useRewardedAd() {
         resolver.current = resolve;
         setSecondsLeft(TEST_AD_SECONDS);
       });
+      log(reward ? 'rewarded' : 'stopped');
       return reward ? { status: 'rewarded', reward } : { status: 'stopped' };
     },
     [],

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { track } from '@/lib/analytics/track';
 import { feedback } from '@/lib/feedback';
 import { EMPTY_BOARD, parseBoard, type LocalBoard } from '@/lib/board';
 import type {
@@ -34,6 +35,49 @@ function playCueFor(result: PlayResult, newEvidence: boolean) {
     default:
       if (newEvidence) feedback('unlock');
   }
+}
+
+/** Anonymous analytics for a case-player reply (see lib/analytics/events.ts). */
+function trackReply(
+  action: PlayAction,
+  before: CaseView | null,
+  after: CaseView,
+) {
+  const caseId = after.case.id;
+  if (action.type === 'start') {
+    track({
+      name: 'case_start',
+      props: { caseId, resumed: after.read.length > 0 },
+    });
+    return;
+  }
+  const found = after.breakthroughs.length;
+  if (before && found > before.breakthroughs.length)
+    track({ name: 'case_breakthrough', props: { caseId, count: found } });
+  if (action.type === 'hint')
+    track({
+      name: 'case_hint',
+      props: {
+        caseId,
+        tier: action.tier,
+        paidWith: action.adReward
+          ? 'ad'
+          : (before ?? after).hintAllowance.unlimited
+            ? 'pass'
+            : 'free',
+      },
+    });
+  if (action.type === 'verdict')
+    track({
+      name: 'case_verdict',
+      props: {
+        caseId,
+        status: after.status,
+        accusation: Math.min(3, Math.max(1, after.accusations.length)),
+        breakthroughs: found,
+        hours: Math.min(999, Math.floor(after.clockMinutes / 60)),
+      },
+    });
 }
 
 const tokenKey = (slug: string) => `unsealed:play:${slug}`;
@@ -71,6 +115,7 @@ export function usePlay(slug: string) {
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const token = useRef<string | undefined>(undefined);
+  const viewRef = useRef<CaseView | null>(null);
   const toastId = useRef(0);
   /** Account sync status. `source` is fixed at start: where the progress came from. */
   const [sync, setSync] = useState<SyncInfo | null>(null);
@@ -137,6 +182,8 @@ export function usePlay(slug: string) {
         }
         token.current = json.token;
         writeToken(slug, json.token);
+        trackReply(action, viewRef.current, json.view);
+        viewRef.current = json.view;
         setView(json.view);
         setError(null);
         if (json.sync) {

@@ -83,13 +83,25 @@ export default function PrivacyPage() {
             site, keep it secure and fix errors. These logs are kept for a short
             time.
           </li>
+          <li>
+            <strong>Anonymous usage statistics:</strong> to see which parts of
+            the game work and where players get stuck, we count pages visited
+            and game moments such as starting a case, finding a breakthrough,
+            using a hint, finishing a Daily Brief, watching a reward video or
+            starting a payment. Each count carries only the moment itself, the
+            page, your country and whether you use a phone or a computer. It is
+            never linked to your account, email or IP address, and uses no
+            cookies: the only identifier is a random code that your browser
+            forgets when you close the tab. If your browser sends a Global
+            Privacy Control or Do Not Track signal, nothing is counted.
+          </li>
         </ul>
         <p>
           We use your data to provide the game you asked for (our contract with
-          you), to keep the game secure and fair (our legitimate interest), to
-          meet legal duties such as tax records, and, for the email list and
-          personalised ads, with your consent, which you can withdraw at any
-          time.
+          you), to keep the game secure and fair and to improve it (our
+          legitimate interest), to meet legal duties such as tax records, and,
+          for the email list and personalised ads, with your consent, which you
+          can withdraw at any time.
         </p>
       </LegalSection>
 
@@ -117,7 +129,10 @@ export default function PrivacyPage() {
             .
           </li>
         </ul>
-        <p>We don&apos;t use analytics or tracking cookies of our own.</p>
+        <p>
+          We don&apos;t use analytics or tracking cookies. Our anonymous usage
+          statistics (section 2) use no cookies at all.
+        </p>
       </LegalSection>
 
       <LegalSection id="sharing" title="4. Who we share it with">
@@ -128,10 +143,11 @@ export default function PrivacyPage() {
         <ul>
           <li>
             <strong>Supabase</strong>: our database and sign-in service
-            (account, game data, sign-in emails).
+            (account, game data, sign-in emails, anonymous usage statistics).
           </li>
           <li>
-            <strong>Vercel</strong>: hosts the website.
+            <strong>Vercel</strong>: hosts the website and counts anonymous page
+            visits (Vercel Web Analytics, no cookies).
           </li>
           <li>
             <strong>Paystack</strong>: processes Naira payments and card
@@ -170,6 +186,7 @@ export default function PrivacyPage() {
             longer linked to your account.
           </li>
           <li>Email list: until you unsubscribe or ask us to remove you.</li>
+          <li>Anonymous usage statistics: deleted after 13 months.</li>
         </ul>
       </LegalSection>
 

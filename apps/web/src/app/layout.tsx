@@ -3,6 +3,7 @@ import '@fontsource-variable/manrope';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/600.css';
 import './globals.css';
+import { PageAnalytics } from '@/components/PageAnalytics';
 import { siteUrl } from '@/lib/site';
 
 export const metadata: Metadata = {
@@ -33,6 +34,7 @@ export default function RootLayout({
     <html lang="en">
       <body className="min-h-dvh bg-ink text-paper antialiased">
         {children}
+        <PageAnalytics />
       </body>
     </html>
   );
