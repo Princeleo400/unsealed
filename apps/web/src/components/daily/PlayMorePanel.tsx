@@ -7,6 +7,7 @@ import { detectAdBlocker } from '@/components/ads/adblock';
 import { rewardVideosInUse } from '@/components/ads/rewarded';
 import { useRewardedAd } from '@/components/ads/useRewardedAd';
 import { COIN_RULES, type CoinStatus } from '@/lib/coins';
+import { track } from '@/lib/analytics/track';
 import { feedback } from '@/lib/feedback';
 
 const LEVELS = [
@@ -81,6 +82,17 @@ export function PlayMorePanel() {
       };
       if (reply.ok && reply.ticket) {
         feedback('unlock');
+        track({
+          name: 'bonus_start',
+          props: {
+            difficulty: level,
+            paidWith: adReward
+              ? 'ad'
+              : coins.signedIn && coins.pass
+                ? 'pass'
+                : 'coin',
+          },
+        });
         router.push(`/daily/bonus?ticket=${encodeURIComponent(reply.ticket)}`);
         return;
       }
@@ -95,6 +107,7 @@ export function PlayMorePanel() {
 
   const watchForGuestBonus = async () => {
     const watched = await ad.watch({
+      placement: 'bonus',
       reward: 'Bonus Briefs',
       signedIn: false,
     });
@@ -110,7 +123,11 @@ export function PlayMorePanel() {
   const watchForCoin = async () => {
     if (!coins.signedIn) return;
     setNote(null);
-    const watched = await ad.watch({ reward: 'coins', signedIn: true });
+    const watched = await ad.watch({
+      placement: 'coin',
+      reward: 'coins',
+      signedIn: true,
+    });
     if (watched.status === 'blocked') return;
     if (watched.status === 'stopped')
       return setNote({

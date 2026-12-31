@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { track } from '@/lib/analytics/track';
 import { providerName, type Provider } from '@/lib/pricing';
 
 type State =
@@ -50,12 +51,18 @@ export function CheckoutConfirm({
             });
           if (!reply.ok)
             return setState({ kind: 'failed', message: reply.message });
-          if (reply.status === 'paid')
+          if (reply.status === 'paid') {
+            if (reply.productId && /^[a-z0-9_-]{1,60}$/.test(reply.productId))
+              track({
+                name: 'checkout_paid',
+                props: { productId: reply.productId },
+              });
             return setState({
               kind: 'paid',
               productId: reply.productId,
               cases: reply.access.cases,
             });
+          }
           if (reply.status === 'pending')
             return setState(
               state.tries + 1 >= MAX_TRIES

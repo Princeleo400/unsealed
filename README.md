@@ -32,6 +32,7 @@
 | 08 | [Roadmap](docs/08-ROADMAP.md) | Phases 0–4, weekly plan, content calendar, budget, open decisions |
 | 09 | [Payments setup](docs/09-PAYMENTS-SETUP.md) | Kelviq (US$) + Paystack (₦) keys, plans, webhooks, test cards, go-live checklist |
 | 10 | [Deploy](docs/10-DEPLOY.md) | GitHub + Vercel, environment variables, Supabase, Kelviq and Paystack addresses, launch checklist |
+| 11 | [Analytics](docs/11-ANALYTICS.md) | What's counted (anonymously), switching it on, report queries |
 | — | [CLAUDE.md](CLAUDE.md) | Build rules for AI-assisted development in this repo |
 
 ## Stack

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { DailyView } from '@/server/daily';
 import { ShareButton } from '@/components/share/ShareButton';
+import { track } from '@/lib/analytics/track';
 import { feedback } from '@/lib/feedback';
 import { PlayMorePanel } from './PlayMorePanel';
 
@@ -181,6 +182,14 @@ export function DailyBrief({
           const size = dailyView.suspects.length;
           const stored = load<Saved>(`unsealed:daily:${dailyView.id}`);
           const prev = stored ? upgradeSave(stored) : null;
+          if (!prev)
+            track({
+              name: 'daily_start',
+              props: {
+                kind: dailyView.kind,
+                difficulty: dailyView.difficulty,
+              },
+            });
           setSaved(
             prev
               ? { ...prev, startToken: prev.startToken ?? dailyView.startToken }
@@ -259,6 +268,24 @@ export function DailyBrief({
       // Read the running stretch now: the update below runs later, after the clock stops.
       const since = runningRef.current;
       const stoppedAt = Date.now();
+      const current = savedRef.current;
+      if (current?.status === 'playing')
+        track({
+          name: 'daily_finish',
+          props: {
+            kind: daily.kind,
+            difficulty: daily.difficulty,
+            solved: status === 'solved',
+            wrong: Math.min(3, wrong),
+            seconds: Math.min(
+              86_400,
+              Math.round(
+                (current.activeMs + (since === null ? 0 : stoppedAt - since)) /
+                  1000,
+              ),
+            ),
+          },
+        });
       setSaved((prev) => {
         if (!prev) return prev;
         const activeMs =

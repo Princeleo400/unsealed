@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AdReward, CaseView } from '@/lib/view-types';
 import { AdBlockedNotice } from '@/components/ads/AdBlockedNotice';
 import { showRewardedAd } from '@/components/ads/rewarded';
+import { track } from '@/lib/analytics/track';
 import { IconClose } from '@/components/icons';
 import { mdToHtml } from './EvidenceBody';
 import type { Toast } from './usePlay';
@@ -150,6 +151,10 @@ export function HintModal({
     if (devAd.seconds <= 0) {
       const tier = devAd.tier;
       setDevAd(null);
+      track({
+        name: 'ad_watch',
+        props: { placement: 'hint', outcome: 'rewarded' },
+      });
       void onHint(tier, { provider: 'dev', id: `dev-${Date.now()}` }).then(
         setText,
       );
@@ -171,6 +176,15 @@ export function HintModal({
     setLoadingAd(true);
     const outcome = await showRewardedAd();
     setLoadingAd(false);
+    const logAd = (result: 'rewarded' | 'no_fill' | 'stopped' | 'blocked') =>
+      track({
+        name: 'ad_watch',
+        props: { placement: 'hint', outcome: result },
+      });
+    if (outcome.status === 'rewarded')
+      logAd(outcome.reward.provider === 'no-fill' ? 'no_fill' : 'rewarded');
+    if (outcome.status === 'closed') logAd('stopped');
+    if (outcome.status === 'blocked') logAd('blocked');
     if (outcome.status === 'dev-simulate')
       return setDevAd({ tier, seconds: 5 });
     if (outcome.status === 'closed')
@@ -233,7 +247,13 @@ export function HintModal({
           </p>
           <button
             type="button"
-            onClick={() => setDevAd(null)}
+            onClick={() => {
+              track({
+                name: 'ad_watch',
+                props: { placement: 'hint', outcome: 'stopped' },
+              });
+              setDevAd(null);
+            }}
             className="text-sm font-bold text-muted underline"
           >
             Stop video (no hint)

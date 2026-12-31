@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { track } from '@/lib/analytics/track';
 
 export type ShareRequestBody =
   | {
@@ -58,6 +59,7 @@ export function ShareButton({
       imageUrl: `${path}/card.png`,
     };
     setShared(result);
+    track({ name: 'share', props: { kind: body.kind } });
     return result;
   };
 
