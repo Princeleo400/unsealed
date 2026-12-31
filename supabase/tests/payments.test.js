@@ -65,6 +65,46 @@ beforeAll(async () => {
 });
 
 describe('payments migration', () => {
+  it('Kelviq is an allowed source and provider; unknown providers are still refused', async () => {
+    await as('service', async () => {
+      await grant({
+        user: USER_B,
+        kind: 'case',
+        caseId: '002-the-last-toast',
+        source: 'kelviq',
+        ref: 'ord_kelviq_1',
+        product: 'case-standard',
+      });
+      await db.query(
+        `insert into public.payments (user_id, provider, provider_ref, product_id, amount_minor, currency) values ($1, 'kelviq', 'ord_kelviq_1', 'case-standard', 299, 'USD')`,
+        [USER_B],
+      );
+    });
+    const owned = await rows(
+      `select source, source_ref from public.entitlements where user_id = $1 and source = 'kelviq'`,
+      [USER_B],
+    );
+    expect(owned).toEqual([{ source: 'kelviq', source_ref: 'ord_kelviq_1' }]);
+    await expect(
+      db.query(
+        `insert into public.payments (user_id, provider, provider_ref, product_id, amount_minor, currency) values ($1, 'paypal', 'x', 'p', 0, 'USD')`,
+        [USER_B],
+      ),
+    ).rejects.toThrow(/payments_provider_check/);
+    await expect(
+      grant({
+        user: USER_B,
+        kind: 'pass',
+        source: 'paypal',
+        ref: 'x',
+        product: 'pass-annual',
+      }),
+    ).rejects.toThrow(/entitlements_source_check/);
+    // Leave the shared database as the later tests expect it.
+    await db.query(`delete from public.payments where provider = 'kelviq'`);
+    await db.query(`delete from public.entitlements where source = 'kelviq'`);
+  });
+
   it('players cannot call grant_entitlement or write entitlements themselves', async () => {
     for (const role of ['anon', 'authenticated']) {
       const ok = (

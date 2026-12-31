@@ -1,7 +1,12 @@
 import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { CheckoutConfirm } from '@/components/billing/CheckoutConfirm';
 import { SiteFooter, SiteHeader } from '@/components/SiteHeader';
+import {
+  KELVIQ_CHECKOUT_COOKIE,
+  KELVIQ_SESSION_PATTERN,
+} from '@/server/billing/checkout';
 import { currentUser } from '@/server/supabase';
 
 export const metadata: Metadata = {
@@ -10,7 +15,13 @@ export const metadata: Metadata = {
 };
 export const dynamic = 'force-dynamic';
 
-/** Stripe returns with ?provider=stripe&ref=cs_…; Paystack with ?provider=paystack&reference=… (or trxref). */
+const PROVIDERS = ['stripe', 'paystack', 'kelviq'] as const;
+type ReturningProvider = (typeof PROVIDERS)[number];
+
+/**
+ * Stripe returns with ?provider=stripe&ref=cs_…; Paystack with ?provider=paystack&reference=… (or
+ * trxref); Kelviq with ?provider=kelviq, and the checkout route left the session id in a cookie.
+ */
 export default async function CheckoutSuccessPage({
   searchParams,
 }: {
@@ -19,13 +30,23 @@ export default async function CheckoutSuccessPage({
     ref?: string;
     reference?: string;
     trxref?: string;
+    checkout_session_id?: string;
+    session_id?: string;
   }>;
 }) {
   const sp = await searchParams;
-  const provider =
-    sp.provider === 'stripe' || sp.provider === 'paystack' ? sp.provider : null;
-  const ref =
-    (provider === 'stripe' ? sp.ref : (sp.reference ?? sp.trxref)) ?? '';
+  const provider = PROVIDERS.includes(sp.provider as ReturningProvider)
+    ? (sp.provider as ReturningProvider)
+    : null;
+  let ref = '';
+  if (provider === 'stripe') ref = sp.ref ?? '';
+  else if (provider === 'paystack') ref = sp.reference ?? sp.trxref ?? '';
+  else if (provider === 'kelviq') {
+    const fromCookie = (await cookies()).get(KELVIQ_CHECKOUT_COOKIE)?.value;
+    const candidate =
+      sp.checkout_session_id ?? sp.session_id ?? sp.ref ?? fromCookie ?? '';
+    ref = KELVIQ_SESSION_PATTERN.test(candidate) ? candidate : '';
+  }
   const user = await currentUser();
   const here = `/checkout/success?${new URLSearchParams(Object.entries(sp).filter((pair): pair is [string, string] => typeof pair[1] === 'string')).toString()}`;
 

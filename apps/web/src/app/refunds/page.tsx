@@ -91,10 +91,10 @@ export default function RefundsPage() {
         </p>
         <p>
           Approved refunds go back to the card or account you paid with, through
-          Paystack. Banks usually show them within 5 to 10 working days. If you
-          paid in a different currency from your card, your bank may convert the
-          amount at a different rate. Once a refund is made, the case or Case
-          Pass it paid for is removed from your account.
+          Paystack (Naira) or Kelviq (US$). Banks usually show them within 5 to
+          10 working days. If you paid in a different currency from your card,
+          your bank may convert the amount at a different rate. Once a refund is
+          made, the case or Case Pass it paid for is removed from your account.
         </p>
       </LegalSection>
 

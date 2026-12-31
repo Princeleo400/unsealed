@@ -43,9 +43,12 @@ Add each one for **Production** and **Preview**. Paste the values straight into 
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | the publishable (anon) key | Same as local. |
 | `SUPABASE_SERVICE_ROLE_KEY` | the secret (service role) key | Server only. Sensitive. |
 | `NEXT_PUBLIC_AUTH_GOOGLE` / `NEXT_PUBLIC_AUTH_APPLE` | `1` or `0` | Only `1` if that provider is switched on in Supabase. |
-| `PAYSTACK_SECRET_KEY` | the **test** key `sk_test_…` | Live key only after Paystack approves go-live. Sensitive. |
-| `PAYSTACK_CURRENCIES` | `NGN` | `NGN,USD` once a USD account is approved. |
-| `PAYSTACK_PLAN_PASS_MONTHLY`, `PAYSTACK_PLAN_PASS_ANNUAL` (and the `_USD` ones if used) | your test plan codes `PLN_…` | Same as local while in test mode. |
+| `KELVIQ_SERVER_API_KEY` | the **sandbox** server key | US$ checkout. Production key only after Kelviq approves the business. Sensitive. |
+| `KELVIQ_ENV` | `sandbox` | `production` together with the production key. |
+| `KELVIQ_WEBHOOK_SECRET` | the endpoint's signing secret `kq_whsec_…` | Set after step 5. Sensitive. |
+| `PAYSTACK_SECRET_KEY` | the **test** key `sk_test_…` | Naira checkout. Live key only after Paystack approves go-live. Sensitive. |
+| `PAYSTACK_CURRENCIES` | `NGN` | US$ goes through Kelviq. |
+| `PAYSTACK_PLAN_PASS_MONTHLY`, `PAYSTACK_PLAN_PASS_ANNUAL` | your test plan codes `PLN_…` | Same as local while in test mode. |
 | `NEXT_PUBLIC_GAM_REWARDED_AD_UNIT` | leave empty for now | Without it, hints and free Bonus Briefs are given with no video. |
 | `SITE_URL` | leave empty for now | Without it the site uses its Vercel address automatically. Set it to `https://your-domain` when you have one. |
 
@@ -64,7 +67,15 @@ Without this, the sign-in email link sends players back to localhost.
 
 Google or Apple sign-in need no change: they return through Supabase.
 
-## 5. Tell Paystack about the webhook (test mode)
+## 5. Tell Kelviq and Paystack about the webhooks (test mode)
+
+Kelviq (in the sandbox) → **Settings → Webhooks** → add an endpoint, subscribed to the events listed in [09-PAYMENTS-SETUP](09-PAYMENTS-SETUP.md) (Kelviq setup, step 7):
+
+```
+https://YOUR-SITE/api/webhooks/kelviq
+```
+
+Copy the endpoint's signing secret into `KELVIQ_WEBHOOK_SECRET` in Vercel and redeploy.
 
 Paystack → **Settings → API Keys & Webhooks** → **Test Webhook URL**:
 
@@ -72,7 +83,7 @@ Paystack → **Settings → API Keys & Webhooks** → **Test Webhook URL**:
 https://YOUR-SITE/api/webhooks/paystack
 ```
 
-Webhooks handle Case Pass renewals and refunds. The return page after paying works without it.
+Webhooks handle Case Pass renewals, cancellations and refunds. The return page after paying works without them.
 
 ## 6. Check the live site
 
@@ -84,15 +95,17 @@ On your phone and a computer:
 - [ ] Sign in with an email link: it lands back on `YOUR-SITE`, not localhost.
 - [ ] Signed in: the coin balance shows; play a Bonus Brief.
 - [ ] Buy Case #002 with a Paystack test card (`4084 0840 8408 4081`, any future date, CVV `408`, PIN `0000`, OTP `123456`): it unlocks.
+- [ ] Switch to US$ and buy the Case Pass with the Kelviq sandbox card (`4242 4242 4242 4242`, any future date, any CVC): it unlocks, and "Manage or cancel" on the account page opens Kelviq's portal.
 - [ ] `/terms`, `/privacy` and `/refunds` open from the footer.
 
 ## 7. Before real players and real money
 
 - [ ] Fill in `publisher` and `supportEmail` in `apps/web/src/config/legal.json`. `pnpm launch:check` must pass.
 - [ ] Read the Terms, Privacy and Refund pages and make sure you're happy with the refund rules (14 days for unopened cases; 7 days for a first Case Pass payment or forgotten renewal if barely used).
+- [ ] Kelviq: business review and payouts done; recreate the three plans in production, add the production webhook, then set the production key, `KELVIQ_ENV=production` and the new `KELVIQ_WEBHOOK_SECRET`.
 - [ ] Paystack: complete go-live (they ask for the site address and the policy pages), then swap in the live secret key and live plan codes, and set the **Live** webhook URL.
 - [ ] Ads: create the Google Ad Manager rewarded unit, then set `NEXT_PUBLIC_GAM_REWARDED_AD_UNIT`. For players in the EU and UK, Google also requires a consent message: Ad Manager → **Privacy & messaging**.
-- [ ] Custom domain (later): Vercel → **Settings → Domains**, then set `SITE_URL` and update the Supabase Site URL, redirect URLs and the Paystack webhook to the new address.
+- [ ] Custom domain (later): Vercel → **Settings → Domains**, then set `SITE_URL` and update the Supabase Site URL, redirect URLs and the Kelviq and Paystack webhooks to the new address.
 
 ## Day to day
 

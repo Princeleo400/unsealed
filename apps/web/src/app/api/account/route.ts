@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { cancelAllKelviq, kelviqEnabled } from '@/server/billing/kelviq';
 import { disableAll, paystackEnabled } from '@/server/billing/paystack';
 import { supabaseBillingStore } from '@/server/billing/store';
 import { cancelAllStripe, stripe } from '@/server/billing/stripe';
@@ -16,9 +17,23 @@ async function stopRenewals(userId: string): Promise<boolean> {
       await cancelAllStripe(stripeClient, customerIds.stripe);
     if (customerIds.paystack && paystackEnabled())
       await disableAll(customerIds.paystack);
+    const usedKelviq = (await store.active(userId)).some(
+      (entitlement) => entitlement.source === 'kelviq',
+    );
+    if (kelviqEnabled()) {
+      // Kelviq customer id = user id. A player who never bought through Kelviq has nothing to
+      // cancel, so a lookup error only blocks deletion when they hold a Kelviq purchase.
+      try {
+        await cancelAllKelviq(userId);
+      } catch (error) {
+        if (usedKelviq) throw error;
+        console.warn('kelviq renewal check skipped', error);
+      }
+    }
     if (
       (customerIds.stripe && !stripeClient) ||
-      (customerIds.paystack && !paystackEnabled())
+      (customerIds.paystack && !paystackEnabled()) ||
+      (usedKelviq && !kelviqEnabled())
     )
       return false; // can't reach a provider we've used
     return true;

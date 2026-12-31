@@ -30,13 +30,13 @@
 | 06 | [Case Authoring Guide](docs/06-CASE-AUTHORING-GUIDE.md) | The fair-play contract, build order, sizing, recipes, quality gates, playtest protocol |
 | 07 | [Pilot Case 001 — "Dead Air"](docs/07-PILOT-CASE-001.md) | ⚠️ Spoilers. Full outline of the free launch case |
 | 08 | [Roadmap](docs/08-ROADMAP.md) | Phases 0–4, weekly plan, content calendar, budget, open decisions |
-| 09 | [Payments setup](docs/09-PAYMENTS-SETUP.md) | Stripe + Paystack keys, plans, webhooks, test cards, go-live checklist |
-| 10 | [Deploy](docs/10-DEPLOY.md) | GitHub + Vercel, environment variables, Supabase and Paystack addresses, launch checklist |
+| 09 | [Payments setup](docs/09-PAYMENTS-SETUP.md) | Kelviq (US$) + Paystack (₦) keys, plans, webhooks, test cards, go-live checklist |
+| 10 | [Deploy](docs/10-DEPLOY.md) | GitHub + Vercel, environment variables, Supabase, Kelviq and Paystack addresses, launch checklist |
 | — | [CLAUDE.md](CLAUDE.md) | Build rules for AI-assisted development in this repo |
 
 ## Stack
 
-Next.js · TypeScript · Tailwind · Expo (React Native) · Supabase · Vercel · Stripe · Paystack · RevenueCat · AdMob · PostHog
+Next.js · TypeScript · Tailwind · Expo (React Native) · Supabase · Vercel · Kelviq · Paystack · RevenueCat · AdMob · PostHog
 
 ## Working in the repo
 
@@ -69,7 +69,8 @@ pnpm launch:check   # fails while the legal details still have [PLACEHOLDERS]
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Accounts: sign-in, progress and streaks synced across devices | No sign-in; progress stays in the browser |
 | `SUPABASE_SERVICE_ROLE_KEY` | Saving waitlist sign-ups, deleting accounts (server only, never public) | Dev saves the waitlist to `apps/web/.data/waitlist.jsonl`; production returns an error |
 | `NEXT_PUBLIC_AUTH_GOOGLE`, `NEXT_PUBLIC_AUTH_APPLE` | Showing Google / Apple sign-in buttons (`1` = on) | Email sign-in only |
-| `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCIES` (`NGN` or `NGN,USD`), `PAYSTACK_PLAN_PASS_*` (Naira and `_USD` plans) | All checkout today, in ₦ and US$ ([setup](docs/09-PAYMENTS-SETUP.md)) | Buy buttons show "Not on sale yet" |
+| `KELVIQ_SERVER_API_KEY`, `KELVIQ_ENV`, `KELVIQ_WEBHOOK_SECRET` | US$ checkout through Kelviq, merchant of record ([setup](docs/09-PAYMENTS-SETUP.md)) | US$ isn't on sale; everyone sees Naira prices |
+| `PAYSTACK_SECRET_KEY`, `PAYSTACK_CURRENCIES` (`NGN`), `PAYSTACK_PLAN_PASS_*` | Naira checkout ([setup](docs/09-PAYMENTS-SETUP.md)) | Naira buy buttons show "Not on sale yet" |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional, later: only if a currency is switched to Stripe in `pricing.json` | Not needed |
 | `SITE_URL` | Checkout return links in production | Uses the address the request came from |
 

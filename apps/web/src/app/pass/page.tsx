@@ -12,6 +12,7 @@ import {
   isCurrency,
   priceOf,
   providerFor,
+  providerName,
   trialDays,
   type Currency,
 } from '@/lib/pricing';
@@ -272,8 +273,9 @@ export default async function PassPage({
               the end of the period you paid for.
             </li>
             <li>
-              Payments are processed securely by{' '}
-              {providerFor(currency) === 'stripe' ? 'Stripe' : 'Paystack'}.
+              {providerFor(currency) === 'kelviq'
+                ? 'US$ payments are handled by Kelviq, our reseller and merchant of record. Kelviq adds any sales tax or VAT due in your country at checkout, and the charge on your statement comes from Kelviq.'
+                : `Payments are processed securely by ${providerName(providerFor(currency))}.`}{' '}
               Renewals are charged to the card you paid with. We never see your
               full card details.
               {currency === 'USD' && providerFor(currency) === 'paystack'

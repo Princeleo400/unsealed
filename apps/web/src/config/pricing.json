@@ -1,10 +1,10 @@
 {
-  "_note": "Prices in minor units (cents / kobo). Change prices here, not in code. Paystack Case Pass plans must be created with the same amounts in each currency. Set a currency's provider to \"stripe\" once a Stripe account is available (see docs/09-PAYMENTS-SETUP.md).",
+  "_note": "Prices in minor units (cents / kobo). Change prices here, not in code. Paystack Case Pass plans must be created with the same amounts in each currency. US$ goes through Kelviq (merchant of record): create plans in the Kelviq dashboard whose identifiers match \"kelviqPlan\" below, with the same US$ amounts. See docs/09-PAYMENTS-SETUP.md.",
   "graceDays": 2,
   "currencies": {
     "USD": {
-      "provider": "paystack",
-      "label": "US$ by Visa or Mastercard, from any country"
+      "provider": "kelviq",
+      "label": "US$ by card, Apple Pay, Google Pay or PayPal, from any country"
     },
     "NGN": {
       "provider": "paystack",
@@ -16,24 +16,42 @@
       "kind": "pass",
       "name": "Case Pass — monthly",
       "interval": "month",
-      "prices": { "USD": 499, "NGN": 200000 }
+      "prices": {
+        "USD": 499,
+        "NGN": 200000
+      },
+      "kelviqPlan": "case-pass"
     },
     "pass-annual": {
       "kind": "pass",
       "name": "Case Pass — annual",
       "interval": "year",
-      "trialDays": { "USD": 7 },
-      "prices": { "USD": 2999, "NGN": 1500000 }
+      "trialDays": {
+        "USD": 7
+      },
+      "prices": {
+        "USD": 2999,
+        "NGN": 1500000
+      },
+      "kelviqPlan": "case-pass"
     },
     "case-standard": {
       "kind": "case",
       "name": "Single case",
-      "prices": { "USD": 299, "NGN": 100000 }
+      "prices": {
+        "USD": 299,
+        "NGN": 100000
+      },
+      "kelviqPlan": "case-standard"
     },
     "case-premium": {
       "kind": "case",
       "name": "Single premium case",
-      "prices": { "USD": 499, "NGN": 150000 }
+      "prices": {
+        "USD": 499,
+        "NGN": 150000
+      },
+      "kelviqPlan": "case-premium"
     }
   }
 }

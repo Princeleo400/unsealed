@@ -2,7 +2,8 @@ import 'server-only';
 import type { ProductId } from '@/lib/pricing';
 import { adminSupabase } from '../supabase';
 
-export type Source = 'stripe' | 'paystack' | 'promo' | 'admin';
+export type Source = 'stripe' | 'paystack' | 'kelviq' | 'promo' | 'admin';
+export type PaymentProvider = 'stripe' | 'paystack' | 'kelviq';
 
 export type Grant = {
   userId: string;
@@ -18,7 +19,7 @@ export type Grant = {
 
 export type PaymentRecord = {
   userId: string;
-  provider: 'stripe' | 'paystack';
+  provider: PaymentProvider;
   ref: string;
   productId: ProductId;
   amountMinor: number;
@@ -104,7 +105,7 @@ export function supabaseBillingStore(): BillingStore | null {
         .eq('source_ref', ref)
         .is('revoked_at', null);
       if (entitlementUpdate.error) fail('revoke', entitlementUpdate.error);
-      if (source === 'stripe' || source === 'paystack') {
+      if (source === 'stripe' || source === 'paystack' || source === 'kelviq') {
         const paymentUpdate = await db
           .from('payments')
           .update({ status: 'refunded' })

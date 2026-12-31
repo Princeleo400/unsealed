@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 const noStore = { 'Cache-Control': 'private, no-store' };
 const Body = z.object({
-  provider: z.enum(['stripe', 'paystack']),
+  provider: z.enum(['stripe', 'paystack', 'kelviq']),
   ref: z.string().min(1).max(200),
 });
 

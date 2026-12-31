@@ -54,7 +54,7 @@ export function BillingPanel({ pass, cases, available }: Props) {
               ? `Paid up to ${pass.until}. It renews automatically unless you cancel.`
               : 'Active.'}
           </p>
-          {(pass.source === 'stripe' || pass.source === 'paystack') && (
+          {['stripe', 'paystack', 'kelviq'].includes(pass.source) && (
             <button
               type="button"
               onClick={() => void manage()}
