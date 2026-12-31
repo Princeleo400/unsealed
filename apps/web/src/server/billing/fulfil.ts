@@ -5,11 +5,13 @@ import {
   PRICING,
   isCurrency,
   isProductId,
+  kelviqPlanFor,
   priceOf,
   product,
   type Currency,
   type ProductId,
 } from '@/lib/pricing';
+import type { KelviqCheckoutSession, KelviqSubscription } from './kelviq';
 import type { BillingStore } from './store';
 
 /**
@@ -400,5 +402,196 @@ export async function refundPaystack(
   const ref = data.transaction_reference ?? data.transaction?.reference;
   if (!ref) return ignored('refund without a transaction reference');
   await store.revoke('paystack', ref);
+  return ignored('revoked');
+}
+
+// ------------------------------------------------------------------ Kelviq
+
+/** What fulfilment reads from Kelviq. Swappable so the rules can be tested without the network. */
+export interface KelviqReader {
+  checkoutSession(id: string): Promise<KelviqCheckoutSession>;
+  subscription(id: string): Promise<KelviqSubscription>;
+}
+
+/** Kelviq amounts arrive as decimal strings ("4.99"); our ledger stores minor units. */
+export function toMinorUnits(amount: string | number | null | undefined) {
+  const major = typeof amount === 'number' ? amount : Number(amount ?? NaN);
+  return Number.isFinite(major) && major >= 0 ? Math.round(major * 100) : null;
+}
+
+const passProductFor = (recurrence: string | null | undefined): ProductId =>
+  /year|annual/i.test(recurrence ?? '') ? 'pass-annual' : 'pass-monthly';
+
+/**
+ * A finished Kelviq checkout (return page, or `checkout.completed` webhook after re-reading the
+ * session). Only our server creates sessions, with our metadata, our plan and discounts off, so the
+ * metadata is trusted; it must still name the same player Kelviq charged.
+ */
+export async function fulfilKelviqCheckout(
+  checkout: KelviqCheckoutSession,
+  store: BillingStore,
+  api: KelviqReader,
+  expectUserId?: string,
+): Promise<FulfilResult> {
+  const meta = checkout.metadata ?? {};
+  const userId = typeof meta.user_id === 'string' ? meta.user_id : null;
+  const productId = meta.product_id;
+  if (!userId || !isProductId(productId))
+    return ignored('checkout has no UNSEALED metadata');
+  if (checkout.customer?.customerId && checkout.customer.customerId !== userId)
+    return ignored('checkout customer does not match the player');
+  if (expectUserId && expectUserId !== userId)
+    return ignored('checkout belongs to another player');
+  if (checkout.status === 'expired') return ignored('checkout expired');
+  if (checkout.status !== 'success') return pending('checkout not complete');
+
+  const order = checkout.order;
+  const productConfig = product(productId);
+  if (order && order.status !== 'COMPLETE' && productConfig.kind === 'case')
+    return order.status === 'PENDING'
+      ? pending('payment still processing')
+      : ignored(`order ${order.status ?? 'unknown'}`);
+  const amountMinor = toMinorUnits(order?.amountTotal);
+  const currency = (order?.saleCurrency ?? checkout.currency ?? 'USD')
+    .toUpperCase()
+    .slice(0, 3);
+  if (order && order.status === 'COMPLETE' && amountMinor !== null)
+    await store.recordPayment({
+      userId,
+      provider: 'kelviq',
+      ref: order.id,
+      productId,
+      amountMinor,
+      currency,
+    });
+
+  if (productConfig.kind === 'case') {
+    if (!order) return pending('order not created yet');
+    if (!validCase(meta.case_id, productId))
+      return ignored('case does not match product');
+    await store.grant({
+      userId,
+      kind: 'case',
+      caseId: meta.case_id,
+      source: 'kelviq',
+      ref: order.id,
+      productId,
+      expiresAt: null,
+      mode: 'extend',
+    });
+    return { status: 'granted', userId, productId };
+  }
+
+  if (!checkout.subscription?.id)
+    return pending('subscription not created yet');
+  return syncKelviqSubscription(
+    await api.subscription(checkout.subscription.id),
+    store,
+    productId,
+  );
+}
+
+/**
+ * Mirror a Kelviq subscription into the Case Pass entitlement. Always call with a FRESHLY RETRIEVED
+ * subscription (webhooks can arrive out of order). Like Stripe, `past_due` is left alone: access
+ * runs to the last paid period + grace, and the next successful renewal extends it again.
+ */
+export async function syncKelviqSubscription(
+  subscription: KelviqSubscription,
+  store: BillingStore,
+  productHint?: ProductId,
+): Promise<FulfilResult> {
+  const passPlan = kelviqPlanFor('pass-monthly');
+  if (!passPlan || subscription.plan?.identifier !== passPlan)
+    return ignored('subscription is not for the Case Pass plan');
+  const userId =
+    subscription.customerId ?? subscription.customer?.customerId ?? null;
+  if (!userId) return ignored('no player for subscription');
+  // New subscriptions name their product from checkout metadata; later events keep the stored one.
+  const productId =
+    productHint && product(productHint).kind === 'pass'
+      ? productHint
+      : passProductFor(subscription.recurrence);
+  const status = (subscription.status ?? '').toLowerCase();
+
+  if (status === 'incomplete') return pending('first payment not completed');
+  if (status === 'past_due')
+    return pending('renewal payment failing; access runs to the paid period');
+  if (status === 'active' || status === 'trialing') {
+    const periodEnd = Date.parse(subscription.billingPeriodEndTime ?? '');
+    if (!Number.isFinite(periodEnd)) return pending('no billing period yet');
+    await store.grant({
+      userId,
+      kind: 'pass',
+      source: 'kelviq',
+      ref: subscription.id,
+      productId,
+      expiresAt: new Date(periodEnd + graceMs()),
+      mode: 'set',
+    });
+    return { status: 'granted', userId, productId };
+  }
+  // canceled, superseded (plan change), paused, incomplete_expired…: the pass ends, but never
+  // before an end date Kelviq has already promised the player.
+  const promisedEnd = Date.parse(subscription.endDate ?? '');
+  const endsAt =
+    Number.isFinite(promisedEnd) && promisedEnd > Date.now()
+      ? new Date(promisedEnd)
+      : new Date();
+  await store.grant({
+    userId,
+    kind: 'pass',
+    source: 'kelviq',
+    ref: subscription.id,
+    productId,
+    expiresAt: endsAt,
+    mode: 'set',
+  });
+  return { status: 'ended', userId, productId };
+}
+
+/** `order.created` for a renewal: log the charge, then re-sync the subscription it renewed. */
+export async function fulfilKelviqRenewal(
+  order: {
+    id: string;
+    status?: string | null;
+    isRenewal?: boolean | null;
+    subscriptionId?: string | null;
+    amountTotalUnits?: number | null;
+    currency?: string | null;
+    customer?: { customerId?: string | null } | null;
+  },
+  store: BillingStore,
+  api: KelviqReader,
+): Promise<FulfilResult> {
+  if (!order.isRenewal || !order.subscriptionId)
+    return ignored('first orders are handled by checkout.completed');
+  const subscription = await api.subscription(order.subscriptionId);
+  const userId = order.customer?.customerId;
+  if (
+    userId &&
+    order.status === 'COMPLETE' &&
+    typeof order.amountTotalUnits === 'number' &&
+    order.amountTotalUnits >= 0
+  )
+    await store.recordPayment({
+      userId,
+      provider: 'kelviq',
+      ref: order.id,
+      productId: passProductFor(subscription.recurrence),
+      amountMinor: order.amountTotalUnits,
+      currency: (order.currency ?? 'USD').toUpperCase(),
+    });
+  return syncKelviqSubscription(subscription, store);
+}
+
+/** `order.refunded` (status REFUNDED = full refund): a refunded case purchase stops working. */
+export async function refundKelviqOrder(
+  order: { id?: string | null; status?: string | null },
+  store: BillingStore,
+): Promise<FulfilResult> {
+  if (!order.id || order.status !== 'REFUNDED')
+    return ignored('not a full refund');
+  await store.revoke('kelviq', order.id);
   return ignored('revoked');
 }

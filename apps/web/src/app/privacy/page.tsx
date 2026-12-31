@@ -70,7 +70,7 @@ export default function PrivacyPage() {
             <strong>Purchases:</strong> what you bought, the price, currency,
             date and the payment reference. Used to give you access, handle
             refunds and keep accounting records. Card details are handled by
-            Paystack; we only receive a reference to the payment.
+            Paystack or Kelviq; we only receive a reference to the payment.
           </li>
           <li>
             <strong>Email list:</strong> if you ask to hear about new cases, we
@@ -134,7 +134,12 @@ export default function PrivacyPage() {
             <strong>Vercel</strong>: hosts the website.
           </li>
           <li>
-            <strong>Paystack</strong>: processes payments and card details.
+            <strong>Paystack</strong>: processes Naira payments and card
+            details.
+          </li>
+          <li>
+            <strong>Kelviq</strong>: sells US$ purchases as our merchant of
+            record (payments, card details, sales tax and VAT, receipts).
           </li>
           <li>
             <strong>Google</strong>: reward videos, and Google sign-in if you

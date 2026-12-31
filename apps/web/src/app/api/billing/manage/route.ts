@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { loadAccess } from '@/server/billing/access';
 import { siteOrigin } from '@/server/billing/checkout';
+import { kelviqEnabled, portalUrl } from '@/server/billing/kelviq';
 import { manageLink, paystackEnabled } from '@/server/billing/paystack';
 import { supabaseBillingStore } from '@/server/billing/store';
 import { stripe } from '@/server/billing/stripe';
@@ -13,7 +14,7 @@ const noStore = { 'Cache-Control': 'private, no-store' };
 const fail = (message: string, status: number) =>
   NextResponse.json({ ok: false, message }, { status, headers: noStore });
 
-/** Link to update the card or cancel the Case Pass (FR-PAY-05): Stripe's portal or Paystack's page. */
+/** Link to update the card or cancel the Case Pass (FR-PAY-05): Stripe's or Kelviq's portal, or Paystack's page. */
 export async function POST(req: Request) {
   const user = await currentUser();
   if (!user) return fail('Please sign in.', 401);
@@ -35,6 +36,10 @@ export async function POST(req: Request) {
         { ok: true, url: portal.url },
         { headers: noStore },
       );
+    }
+    if (source === 'kelviq' && kelviqEnabled()) {
+      const url = await portalUrl(user.id); // Kelviq customer id = our user id
+      return NextResponse.json({ ok: true, url }, { headers: noStore });
     }
     if (source === 'paystack' && paystackEnabled() && customer.paystack) {
       const url = await manageLink(customer.paystack);

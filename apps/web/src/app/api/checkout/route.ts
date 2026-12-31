@@ -4,6 +4,7 @@ import { CURRENCIES, PRODUCT_IDS, type ProductId } from '@/lib/pricing';
 import { safeNext } from '@/lib/supabase/config';
 import {
   CheckoutError,
+  KELVIQ_CHECKOUT_COOKIE,
   siteOrigin,
   startCheckout,
 } from '@/server/billing/checkout';
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
     );
   const body = parsed.data;
   try {
-    const { url } = await startCheckout({
+    const { url, kelviqSessionId } = await startCheckout({
       user: { id: user.id, email: user.email },
       productId: body.productId,
       currency: body.currency,
@@ -56,7 +57,16 @@ export async function POST(req: Request) {
       backPath: safeNext(body.back, '/pass'),
       store,
     });
-    return NextResponse.json({ ok: true, url }, { headers: noStore });
+    const response = NextResponse.json({ ok: true, url }, { headers: noStore });
+    if (kelviqSessionId)
+      response.cookies.set(KELVIQ_CHECKOUT_COOKIE, kelviqSessionId, {
+        httpOnly: true,
+        sameSite: 'lax', // sent when Kelviq redirects back to the return page
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 86_400,
+        path: '/',
+      });
+    return response;
   } catch (error) {
     if (error instanceof CheckoutError)
       return NextResponse.json(

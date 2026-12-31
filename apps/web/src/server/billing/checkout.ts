@@ -3,20 +3,31 @@ import { randomUUID } from 'node:crypto';
 import { catalogEntry } from '@/lib/catalog';
 import {
   currencyForCountry,
+  kelviqPlanFor,
   priceOf,
   product,
   providerFor,
   trialDays,
   type Currency,
+  type Provider,
   type ProductId,
 } from '@/lib/pricing';
 import { canOpen, loadAccess, type Access } from './access';
 import {
+  fulfilKelviqCheckout,
   fulfilPaystackCharge,
   fulfilStripeSession,
   paystackPlanFor,
   type FulfilResult,
+  type KelviqReader,
 } from './fulfil';
+import {
+  createCheckoutSession,
+  ensureCustomer,
+  kelviqEnabled,
+  retrieveCheckoutSession,
+  retrieveSubscription,
+} from './kelviq';
 import {
   initializeTransaction,
   paystackEnabled,
@@ -74,6 +85,8 @@ export function sellable(productId: ProductId, currency: Currency): boolean {
   )
     return false; // purchases are recorded with the service role
   if (providerFor(currency) === 'stripe') return stripeEnabled();
+  if (providerFor(currency) === 'kelviq')
+    return kelviqEnabled() && Boolean(kelviqPlanFor(productId));
   if (!paystackEnabled() || !paystackCurrencies().includes(currency))
     return false;
   return (
@@ -93,8 +106,26 @@ type Start = {
   store: BillingStore;
 };
 
-/** Create a Stripe Checkout session or a Paystack transaction; returns the URL to send the player to. */
-export async function startCheckout(request: Start): Promise<{ url: string }> {
+/** The live Kelviq API, for fulfilment. */
+export const kelviqReader: KelviqReader = {
+  checkoutSession: retrieveCheckoutSession,
+  subscription: retrieveSubscription,
+};
+
+/**
+ * Kelviq doesn't add the checkout session id to the success URL, so the checkout route keeps it in
+ * this short-lived, http-only cookie and the return page reads it back.
+ */
+export const KELVIQ_CHECKOUT_COOKIE = 'unsealed_kq_checkout';
+export const KELVIQ_SESSION_PATTERN = /^cs_[A-Za-z0-9]{8,120}$/;
+
+/**
+ * Create a Stripe Checkout session, a Kelviq checkout or a Paystack transaction; returns the URL to
+ * send the player to (and, for Kelviq, the session id to remember for the return page).
+ */
+export async function startCheckout(
+  request: Start,
+): Promise<{ url: string; kelviqSessionId?: string }> {
   const prod = product(request.productId);
   const access: Access = await loadAccess(request.store, request.user.id);
 
@@ -216,6 +247,38 @@ export async function startCheckout(request: Start): Promise<{ url: string }> {
     return { url: session.url };
   }
 
+  if (providerFor(request.currency) === 'kelviq') {
+    const plan = kelviqPlanFor(request.productId);
+    if (!kelviqEnabled() || !plan)
+      throw new CheckoutError(
+        'unavailable',
+        `Payments in ${request.currency} aren’t switched on yet.`,
+        503,
+      );
+    await ensureCustomer(request.user.id, request.user.email);
+    const trial =
+      prod.kind === 'pass' &&
+      !(await request.store.everHadPass(request.user.id))
+        ? trialDays(request.productId, request.currency) // one free trial per player
+        : 0;
+    const checkout = await createCheckoutSession({
+      planIdentifier: plan,
+      chargePeriod:
+        prod.kind === 'case'
+          ? 'ONE_TIME'
+          : prod.interval === 'year'
+            ? 'YEARLY'
+            : 'MONTHLY',
+      customerId: request.user.id,
+      email: request.user.email,
+      successUrl: `${request.origin}/checkout/success?provider=kelviq`,
+      cancelUrl,
+      metadata: meta,
+      trialDays: trial,
+    });
+    return { url: checkout.url, kelviqSessionId: checkout.sessionId };
+  }
+
   if (!paystackEnabled())
     throw new CheckoutError(
       'unavailable',
@@ -253,11 +316,28 @@ export async function startCheckout(request: Start): Promise<{ url: string }> {
 
 /** The return page: ask the provider directly, so access unlocks even before (or without) the webhook. */
 export async function confirmCheckout(
-  provider: 'stripe' | 'paystack',
+  provider: Provider,
   ref: string,
   userId: string,
   store: BillingStore,
+  kelviqApi: KelviqReader = kelviqReader,
 ): Promise<FulfilResult> {
+  if (provider === 'kelviq') {
+    if (!kelviqEnabled())
+      throw new CheckoutError(
+        'unavailable',
+        'US$ payments aren’t switched on.',
+        503,
+      );
+    if (!KELVIQ_SESSION_PATTERN.test(ref))
+      throw new CheckoutError('bad_ref', 'Unknown checkout.');
+    return fulfilKelviqCheckout(
+      await kelviqApi.checkoutSession(ref),
+      store,
+      kelviqApi,
+      userId,
+    );
+  }
   if (provider === 'stripe') {
     const stripeClient = stripe();
     if (!stripeClient)

@@ -79,9 +79,12 @@ export default function TermsPage() {
       <LegalSection id="purchases" title="4. Buying cases and the Case Pass">
         <ul>
           <li>
-            Prices are shown before you pay, in your currency. Payments are
-            processed by Paystack; we never see your full card details. Your
-            bank may add its own fees or exchange rate.
+            Prices are shown before you pay, in your currency. Naira payments
+            are processed by Paystack. US$ payments are sold through Kelviq, our
+            reseller and merchant of record: Kelviq is the seller on your
+            receipt, adds any sales tax or VAT due where you live, and its buyer
+            terms also apply to that payment. We never see your full card
+            details. Your bank may add its own fees or exchange rate.
           </li>
           <li>
             <strong>Single cases</strong> are a one-off payment. The case stays

@@ -77,13 +77,13 @@ Related: [01-BRD](01-BRD.md) §8 business rules · [03-FRD](03-FRD.md) §14
 | Channel | Provider | Fees (indicative) | Notes |
 |---|---|---|---|
 | Web — Naira | Paystack | ~1.5% + fixed fee (NG local cards) | Cards, bank transfer, USSD |
-| Web — US$ / international | Paystack (international payments + USD on a Zenith USD domiciliary account) | 3.9% + ₦100 on international cards (Paystack's published rate; re-check) | Visa / Mastercard from any country. **Stripe isn't available to Nigerian businesses**; revisit Stripe (via a US company, e.g. Stripe Atlas) or a merchant of record once revenue justifies it |
+| Web — US$ / international | Kelviq (merchant of record) | 2.9% + $0.40 on the first $5K, then 3.5% + $0.40; +1.5% non-US cards; +0.7% subscriptions (Kelviq's published rates; re-check) | Cards, Apple Pay, Google Pay, PayPal from any country. Kelviq handles foreign sales tax / VAT, refunds and disputes, and pays out to Nigeria. **Stripe isn't available to Nigerian businesses** |
 | iOS | App Store via RevenueCat | 15% (Small Business Program, under $1M/yr) / 30% | Must offer IAP for digital content in the app |
 | Android | Google Play via RevenueCat | 15% on the first $1M/yr; 15% on subscriptions | Google's announced "Own Billing" programme is rolling out by region [2] |
 
 **Cross-platform rule:** buy on web → it's unlocked in the app (allowed for multiplatform services, as long as the content is also offered through IAP inside the app). Don't show web prices or "cheaper on our website" text inside the iOS app unless the storefront allows it.
 
-**External purchase links (higher margin):** a RevenueCat guide summarises that US App Store apps can now link to external web purchases with no Apple commission, and that EU apps can use link-outs with reduced fees under DMA terms [2]. **These rules change often and are being litigated. Verify with Apple's and Google's current guidelines before you build any link-out.** MVP plan: IAP on mobile, Stripe/Paystack on web, and add US/EU link-outs later as an optimisation.
+**External purchase links (higher margin):** a RevenueCat guide summarises that US App Store apps can now link to external web purchases with no Apple commission, and that EU apps can use link-outs with reduced fees under DMA terms [2]. **These rules change often and are being litigated. Verify with Apple's and Google's current guidelines before you build any link-out.** MVP plan: IAP on mobile, Kelviq/Paystack on web, and add US/EU link-outs later as an optimisation.
 
 ## 7. Unit economics: what a case costs
 
@@ -102,7 +102,7 @@ Month-12 monthly run-rate. Assumptions:
 - net revenue = 85% of gross for store and subscription sales;
 - ad revenue is already net;
 - all subscribers counted at the monthly price (annual plans would lower the monthly equivalent);
-- Stripe/Paystack fees ignored for simplicity.
+- Kelviq/Paystack fees ignored for simplicity.
 
 | Input | Conservative | Base | Upside |
 |---|---|---|---|

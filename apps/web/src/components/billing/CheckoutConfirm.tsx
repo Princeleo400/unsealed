@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { providerName, type Provider } from '@/lib/pricing';
 
 type State =
   | { kind: 'checking'; tries: number }
@@ -11,12 +12,12 @@ type State =
 
 const MAX_TRIES = 10; // ~30 s: bank transfers and some cards take a moment
 
-/** Asks our server to confirm the payment with Stripe / Paystack, retrying while it is still processing. */
+/** Asks our server to confirm the payment with Stripe / Paystack / Kelviq, retrying while it is still processing. */
 export function CheckoutConfirm({
   provider,
   reference,
 }: {
-  provider: 'stripe' | 'paystack';
+  provider: Provider;
   reference: string;
 }) {
   const [state, setState] = useState<State>({ kind: 'checking', tries: 0 });
@@ -89,8 +90,8 @@ export function CheckoutConfirm({
         </p>
         <h1 className="text-3xl font-extrabold">One moment</h1>
         <p className="text-body">
-          We’re checking with {provider === 'stripe' ? 'Stripe' : 'Paystack'}.
-          Please don’t close this page.
+          We’re checking with {providerName(provider)}. Please don’t close this
+          page.
         </p>
       </div>
     );

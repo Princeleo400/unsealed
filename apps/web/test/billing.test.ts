@@ -18,16 +18,34 @@ import {
   NO_ACCESS,
 } from '@/server/billing/access';
 import {
+  fulfilKelviqCheckout,
   fulfilPaystackCharge,
   fulfilStripeSession,
   paystackPlanFor,
+  toMinorUnits,
+  type KelviqReader,
   type PaystackCharge,
   type StripeReader,
 } from '@/server/billing/fulfil';
-import { defaultCurrency, sellable } from '@/server/billing/checkout';
+import {
+  confirmCheckout,
+  defaultCurrency,
+  sellable,
+} from '@/server/billing/checkout';
+import {
+  camelizeKeys,
+  createCheckoutSession,
+  ensureCustomer,
+  kelviqHost,
+  retrieveCheckoutSession,
+  verifyKelviqSignature,
+  type KelviqCheckoutSession,
+  type KelviqSubscription,
+} from '@/server/billing/kelviq';
 import { verifyPaystackSignature } from '@/server/billing/paystack';
 import { MemoryBillingStore } from '@/server/billing/store';
 import {
+  handleKelviqEvent,
   handlePaystackEvent,
   handleStripeEvent,
 } from '@/server/billing/webhooks';
@@ -401,9 +419,8 @@ describe('Paystack fulfilment', () => {
     expect(store.ents.size).toBe(0);
   });
 
-  it('US$ through Paystack (no Stripe in Nigeria): cases and passes, checked against US$ prices', async () => {
-    expect(providerFor('USD')).toBe('paystack');
-    expect(trialDays('pass-annual', 'USD')).toBe(0); // Paystack charges on day one: no trial is promised
+  it('US$ charges on Paystack (older subscribers) still fulfil, checked against US$ prices', async () => {
+    expect(trialDays('pass-annual', 'NGN')).toBe(0); // Paystack charges on day one: no trial is promised
     const usdCase = pscharge({
       reference: 'usd1',
       currency: 'USD',
@@ -452,24 +469,25 @@ describe('Paystack fulfilment', () => {
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'x');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co');
     vi.stubEnv('PAYSTACK_SECRET_KEY', 'sk_test_x');
-    vi.stubEnv('PAYSTACK_CURRENCIES', 'NGN,USD');
-    expect(sellable('pass-annual', 'USD')).toBe(true);
-    vi.stubEnv('PAYSTACK_PLAN_PASS_ANNUAL_USD', '');
-    expect(sellable('pass-annual', 'USD')).toBe(false);
-    expect(sellable('case-standard', 'USD')).toBe(true);
+    expect(sellable('pass-annual', 'NGN')).toBe(true);
+    vi.stubEnv('PAYSTACK_PLAN_PASS_ANNUAL', '');
+    expect(sellable('pass-annual', 'NGN')).toBe(false);
+    expect(sellable('case-standard', 'NGN')).toBe(true);
   });
 
-  it('without a USD account, visitors abroad are shown Naira (foreign cards can pay it)', () => {
+  it('without Kelviq keys, visitors abroad are shown Naira (foreign cards can pay it)', () => {
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'x');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co');
     vi.stubEnv('PAYSTACK_SECRET_KEY', 'sk_test_x');
-    expect(defaultCurrency('GB')).toBe('NGN'); // US$ not enabled on the account yet
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', '');
+    expect(defaultCurrency('GB')).toBe('NGN'); // US$ checkout not set up yet
     expect(sellable('case-standard', 'USD')).toBe(false);
     expect(sellable('case-standard', 'NGN')).toBe(true);
-    vi.stubEnv('PAYSTACK_CURRENCIES', 'NGN,USD'); // USD account approved
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', 'kq_sandbox_x'); // Kelviq switched on
     expect(defaultCurrency('GB')).toBe('USD');
     expect(defaultCurrency('NG')).toBe('NGN');
     vi.stubEnv('PAYSTACK_SECRET_KEY', '');
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', '');
     expect(defaultCurrency('NG')).toBe('NGN'); // nothing on sale: keep the normal default
   });
 
@@ -512,6 +530,528 @@ describe('Paystack fulfilment', () => {
       store,
     );
     expect((await loadAccess(store, USER_ID)).cases).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------------ Kelviq
+
+function kqSession(
+  over: Partial<KelviqCheckoutSession> = {},
+): KelviqCheckoutSession {
+  return {
+    id: 'cs_kelviqCase0001',
+    status: 'success',
+    currency: 'USD',
+    customer: { customerId: USER_ID },
+    metadata: { user_id: USER_ID, product_id: 'case-standard', case_id: PAID },
+    order: {
+      id: 'ord_1',
+      status: 'COMPLETE',
+      amountTotal: '2.99',
+      saleCurrency: 'USD',
+      paidAt: '2026-11-16T10:00:00Z',
+    },
+    subscription: null,
+    ...over,
+  };
+}
+function kqSub(
+  over: Partial<KelviqSubscription> & { periodEnd?: Date } = {},
+): KelviqSubscription {
+  const { periodEnd, ...rest } = over;
+  return {
+    id: 'kq_sub_1',
+    status: 'active',
+    customerId: USER_ID,
+    plan: { identifier: 'case-pass' },
+    recurrence: 'MONTHLY',
+    billingPeriodEndTime: (
+      periodEnd ?? new Date(Date.now() + 30 * DAY)
+    ).toISOString(),
+    endDate: null,
+    ...rest,
+  };
+}
+function kqReader(
+  checkout: KelviqCheckoutSession,
+  subscription: KelviqSubscription = kqSub(),
+): KelviqReader {
+  return {
+    checkoutSession: async () => checkout,
+    subscription: async () => subscription,
+  };
+}
+
+describe('Kelviq fulfilment (US$, merchant of record)', () => {
+  it('US$ is sold through Kelviq, with the annual trial, once keys and plans are set', () => {
+    expect(providerFor('USD')).toBe('kelviq');
+    expect(providerFor('NGN')).toBe('paystack');
+    expect(trialDays('pass-annual', 'USD')).toBe(7);
+    expect(PRICING.products['pass-monthly'].kelviqPlan).toBe('case-pass');
+    expect(PRICING.products['case-premium'].kelviqPlan).toBe('case-premium');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'x');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://x.supabase.co');
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', '');
+    expect(sellable('pass-monthly', 'USD')).toBe(false);
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', 'kq_sandbox_x');
+    expect(sellable('pass-monthly', 'USD')).toBe(true);
+    expect(sellable('case-premium', 'USD')).toBe(true);
+  });
+
+  it('talks to the sandbox unless KELVIQ_ENV=production', () => {
+    expect(kelviqHost({})).toBe('https://sandboxapi.kelviq.com/api/v1');
+    expect(kelviqHost({ KELVIQ_ENV: 'sandbox' })).toContain('sandboxapi');
+    expect(kelviqHost({ KELVIQ_ENV: 'production' })).toBe(
+      'https://api.kelviq.com/api/v1',
+    );
+  });
+
+  it('a paid case checkout unlocks that case forever and logs the payment, however often it is confirmed', async () => {
+    for (let attempt = 0; attempt < 3; attempt += 1)
+      expect(
+        (await fulfilKelviqCheckout(kqSession(), store, kqReader(kqSession())))
+          .status,
+      ).toBe('granted');
+    expect(store.ents.size).toBe(1);
+    expect((await loadAccess(store, USER_ID)).cases).toEqual([PAID]);
+    expect(store.payments.get('kelviq|ord_1')).toMatchObject({
+      amountMinor: 299,
+      currency: 'USD',
+      status: 'paid',
+    });
+  });
+
+  it('refuses another player’s checkout, a mismatched customer and a case that does not match the product', async () => {
+    const reader = kqReader(kqSession());
+    expect(
+      await fulfilKelviqCheckout(kqSession(), store, reader, OTHER_USER_ID),
+    ).toMatchObject({ reason: 'checkout belongs to another player' });
+    expect(
+      await fulfilKelviqCheckout(
+        kqSession({ customer: { customerId: OTHER_USER_ID } }),
+        store,
+        reader,
+      ),
+    ).toMatchObject({ reason: 'checkout customer does not match the player' });
+    expect(
+      await fulfilKelviqCheckout(
+        kqSession({
+          metadata: {
+            user_id: USER_ID,
+            product_id: 'case-premium',
+            case_id: PAID,
+          },
+        }),
+        store,
+        reader,
+      ),
+    ).toMatchObject({ reason: 'case does not match product' });
+    expect(
+      await fulfilKelviqCheckout(kqSession({ metadata: {} }), store, reader),
+    ).toMatchObject({ status: 'ignored' });
+    expect(store.ents.size).toBe(0);
+  });
+
+  it('waits while the checkout or payment is still processing; expired and failed ones unlock nothing', async () => {
+    const reader = kqReader(kqSession());
+    expect(
+      (await fulfilKelviqCheckout(kqSession({ status: 'open' }), store, reader))
+        .status,
+    ).toBe('pending');
+    expect(
+      (
+        await fulfilKelviqCheckout(
+          kqSession({
+            order: { ...kqSession().order!, status: 'PENDING' },
+          }),
+          store,
+          reader,
+        )
+      ).status,
+    ).toBe('pending');
+    expect(
+      (
+        await fulfilKelviqCheckout(
+          kqSession({ status: 'expired' }),
+          store,
+          reader,
+        )
+      ).status,
+    ).toBe('ignored');
+    expect(
+      (
+        await fulfilKelviqCheckout(
+          kqSession({ order: { ...kqSession().order!, status: 'FAILED' } }),
+          store,
+          reader,
+        )
+      ).status,
+    ).toBe('ignored');
+    expect(store.ents.size).toBe(0);
+  });
+
+  it('a Case Pass checkout re-reads the subscription and gives access to the period end plus grace', async () => {
+    const periodEnd = new Date(Date.now() + 365 * DAY);
+    const checkout = kqSession({
+      id: 'cs_kelviqPass0001',
+      metadata: { user_id: USER_ID, product_id: 'pass-annual' },
+      order: { ...kqSession().order!, id: 'ord_pass', amountTotal: '29.99' },
+      subscription: { id: 'kq_sub_1' },
+    });
+    const reader = kqReader(
+      checkout,
+      kqSub({ recurrence: 'YEARLY', periodEnd }),
+    );
+    expect((await fulfilKelviqCheckout(checkout, store, reader)).status).toBe(
+      'granted',
+    );
+    const access = await loadAccess(store, USER_ID);
+    expect(access.pass).toMatchObject({
+      productId: 'pass-annual',
+      source: 'kelviq',
+    });
+    expect(access.pass?.expiresAt?.getTime()).toBe(
+      periodEnd.getTime() + PRICING.graceDays * DAY,
+    );
+    expect(store.payments.get('kelviq|ord_pass')?.amountMinor).toBe(2999);
+  });
+
+  it('the return page confirms through Kelviq and checks the session id', async () => {
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', 'kq_sandbox_x');
+    const reader = kqReader(kqSession());
+    await expect(
+      confirmCheckout('kelviq', 'not-a-session', USER_ID, store, reader),
+    ).rejects.toMatchObject({ code: 'bad_ref' });
+    expect(
+      (
+        await confirmCheckout(
+          'kelviq',
+          'cs_kelviqCase0001',
+          USER_ID,
+          store,
+          reader,
+        )
+      ).status,
+    ).toBe('granted');
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', '');
+    await expect(
+      confirmCheckout('kelviq', 'cs_kelviqCase0001', USER_ID, store, reader),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('subscription webhooks re-read the subscription: renewals extend, past_due holds, cancelled ends', async () => {
+    const event = (type: string) => ({
+      type,
+      data: { object: { id: 'kq_sub_1', status: 'whatever-the-payload-says' } },
+    });
+    const firstEnd = new Date(Date.now() + 30 * DAY);
+    await handleKelviqEvent(
+      event('subscription.created'),
+      store,
+      kqReader(kqSession(), kqSub({ periodEnd: firstEnd })),
+    );
+    expect((await loadAccess(store, USER_ID)).pass?.productId).toBe(
+      'pass-monthly',
+    );
+    const renewedEnd = new Date(Date.now() + 60 * DAY);
+    await handleKelviqEvent(
+      event('subscription.updated'),
+      store,
+      kqReader(kqSession(), kqSub({ periodEnd: renewedEnd })),
+    );
+    expect((await loadAccess(store, USER_ID)).pass?.expiresAt?.getTime()).toBe(
+      renewedEnd.getTime() + PRICING.graceDays * DAY,
+    );
+    expect(
+      (
+        await handleKelviqEvent(
+          event('subscription.updated'),
+          store,
+          kqReader(kqSession(), kqSub({ status: 'past_due' })),
+        )
+      ).status,
+    ).toBe('pending');
+    expect((await loadAccess(store, USER_ID)).pass).not.toBeNull();
+    await handleKelviqEvent(
+      event('subscription.cancelled'),
+      store,
+      kqReader(kqSession(), kqSub({ status: 'canceled' })),
+    );
+    expect((await loadAccess(store, USER_ID)).pass).toBeNull();
+  });
+
+  it('a cancelled subscription keeps any end date Kelviq already promised', async () => {
+    const promised = new Date(Date.now() + 10 * DAY);
+    await handleKelviqEvent(
+      { type: 'subscription.cancelled', data: { object: { id: 'kq_sub_1' } } },
+      store,
+      kqReader(
+        kqSession(),
+        kqSub({ status: 'canceled', endDate: promised.toISOString() }),
+      ),
+    );
+    expect((await loadAccess(store, USER_ID)).pass?.expiresAt?.getTime()).toBe(
+      promised.getTime(),
+    );
+  });
+
+  it('ignores subscriptions on other plans and without a player', async () => {
+    expect(
+      await handleKelviqEvent(
+        { type: 'subscription.updated', data: { object: { id: 'x' } } },
+        store,
+        kqReader(kqSession(), kqSub({ plan: { identifier: 'other-app' } })),
+      ),
+    ).toMatchObject({ reason: 'subscription is not for the Case Pass plan' });
+    expect(
+      await handleKelviqEvent(
+        { type: 'subscription.updated', data: { object: { id: 'x' } } },
+        store,
+        kqReader(kqSession(), kqSub({ customerId: null, customer: null })),
+      ),
+    ).toMatchObject({ reason: 'no player for subscription' });
+    expect(store.ents.size).toBe(0);
+  });
+
+  it('checkout.completed re-reads the session; snake_case payloads are understood', async () => {
+    const result = await handleKelviqEvent(
+      {
+        type: 'checkout.completed',
+        data: {
+          object: {
+            id: 'cs_kelviqCase0001',
+            customer: { customer_id: USER_ID },
+            metadata: { user_id: 'someone-else' }, // the payload is not trusted
+          },
+        },
+      },
+      store,
+      kqReader(kqSession()),
+    );
+    expect(result.status).toBe('granted');
+    expect((await loadAccess(store, USER_ID)).cases).toEqual([PAID]);
+    expect(
+      camelizeKeys({
+        billing_period_end_time: 'x',
+        customer: { customer_id: 'u' },
+        metadata: { user_id: 'kept_as_is' },
+      }),
+    ).toEqual({
+      billingPeriodEndTime: 'x',
+      customer: { customerId: 'u' },
+      metadata: { user_id: 'kept_as_is' },
+    });
+  });
+
+  it('a renewal order logs the charge and re-syncs the pass; first orders are left to checkout', async () => {
+    const renewedEnd = new Date(Date.now() + 61 * DAY);
+    const reader = kqReader(kqSession(), kqSub({ periodEnd: renewedEnd }));
+    const order = {
+      id: 'ord_renewal',
+      status: 'COMPLETE',
+      is_renewal: true,
+      subscription_id: 'kq_sub_1',
+      amount_total_units: 499,
+      currency: 'usd',
+      customer: { customer_id: USER_ID },
+    };
+    expect(
+      (
+        await handleKelviqEvent(
+          { type: 'order.created', data: { object: order } },
+          store,
+          reader,
+        )
+      ).status,
+    ).toBe('granted');
+    expect(store.payments.get('kelviq|ord_renewal')).toMatchObject({
+      amountMinor: 499,
+      currency: 'USD',
+    });
+    expect(
+      await handleKelviqEvent(
+        {
+          type: 'order.created',
+          data: { object: { ...order, id: 'ord_first', is_renewal: false } },
+        },
+        store,
+        reader,
+      ),
+    ).toMatchObject({ status: 'ignored' });
+    expect(store.payments.has('kelviq|ord_first')).toBe(false);
+  });
+
+  it('a full refund takes the case away; a partial one does not', async () => {
+    await fulfilKelviqCheckout(kqSession(), store, kqReader(kqSession()));
+    await handleKelviqEvent(
+      {
+        type: 'order.refunded',
+        data: { object: { id: 'ord_1', status: 'PARTIAL_REFUND' } },
+      },
+      store,
+      kqReader(kqSession()),
+    );
+    expect((await loadAccess(store, USER_ID)).cases).toEqual([PAID]);
+    await handleKelviqEvent(
+      {
+        type: 'order.refunded',
+        data: { object: { id: 'ord_1', status: 'REFUNDED' } },
+      },
+      store,
+      kqReader(kqSession()),
+    );
+    expect((await loadAccess(store, USER_ID)).cases).toEqual([]);
+    expect(store.payments.get('kelviq|ord_1')?.status).toBe('refunded');
+    expect(
+      (
+        await handleKelviqEvent(
+          { type: 'invoice.created', data: { object: {} } },
+          store,
+          kqReader(kqSession()),
+        )
+      ).status,
+    ).toBe('ignored');
+  });
+
+  it('webhook signatures: valid passes; tampered, stale, wrong-secret or missing fails', () => {
+    const secret = 'kq_whsec_test';
+    const raw = JSON.stringify({ type: 'order.created', data: { object: {} } });
+    const now = 1_800_000_000;
+    const sign = (body: string, timestamp: number, key = secret) =>
+      `v1,${createHmac('sha256', key).update(`evt_1.${timestamp}.${body}`).digest('hex')}`;
+    const headers = (signature: string | null, timestamp = now) => ({
+      id: 'evt_1',
+      timestamp: String(timestamp),
+      signature,
+    });
+    expect(
+      verifyKelviqSignature(raw, headers(sign(raw, now)), secret, now),
+    ).toBe(true);
+    expect(
+      verifyKelviqSignature(
+        raw,
+        headers(`v1,deadbeef ${sign(raw, now)}`),
+        secret,
+        now,
+      ),
+    ).toBe(true); // secret rotation: any listed signature may match
+    expect(
+      verifyKelviqSignature(raw + ' ', headers(sign(raw, now)), secret, now),
+    ).toBe(false);
+    expect(
+      verifyKelviqSignature(
+        raw,
+        headers(sign(raw, now - 600), now - 600),
+        secret,
+        now,
+      ),
+    ).toBe(false); // older than 5 minutes: possible replay
+    expect(
+      verifyKelviqSignature(
+        raw,
+        headers(sign(raw, now, 'kq_whsec_other')),
+        secret,
+        now,
+      ),
+    ).toBe(false);
+    expect(verifyKelviqSignature(raw, headers(null), secret, now)).toBe(false);
+    expect(
+      verifyKelviqSignature(raw, headers(sign(raw, now)), undefined, now),
+    ).toBe(false);
+  });
+
+  it('API client: snake_case requests with the server key, camelCase reads, customer created only once', async () => {
+    vi.stubEnv('KELVIQ_SERVER_API_KEY', 'kq_sandbox_key');
+    vi.stubEnv('KELVIQ_ENV', '');
+    const calls: {
+      url: string;
+      method: string;
+      body: unknown;
+      auth: string;
+    }[] = [];
+    const replies: [number, unknown][] = [
+      [404, { detail: 'Not found.' }], // GET customer: new player
+      [201, { customerId: USER_ID }], // POST customer
+      [
+        201,
+        {
+          checkoutUrl: 'https://kelviq.com/checkout/cs_abcdefgh1234/',
+          checkoutSessionId: 'cs_abcdefgh1234',
+        },
+      ],
+      [
+        200,
+        {
+          id: 'cs_abcdefgh1234',
+          status: 'success',
+          customer: { customer_id: USER_ID },
+          order: { id: 'ord_9', status: 'COMPLETE', amount_total: '2.99' },
+          metadata: { user_id: USER_ID },
+        },
+      ],
+    ];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({
+        url,
+        method: init.method ?? 'GET',
+        body: init.body ? JSON.parse(String(init.body)) : null,
+        auth: String((init.headers as Record<string, string>).Authorization),
+      });
+      const [status, json] = replies.shift()!;
+      return new Response(JSON.stringify(json), { status });
+    });
+    await ensureCustomer(USER_ID, 'a@example.com');
+    const checkout = await createCheckoutSession({
+      planIdentifier: 'case-pass',
+      chargePeriod: 'YEARLY',
+      customerId: USER_ID,
+      email: 'a@example.com',
+      successUrl: 'https://x/checkout/success?provider=kelviq',
+      cancelUrl: 'https://x/pass',
+      metadata: { user_id: USER_ID, product_id: 'pass-annual' },
+      trialDays: 7,
+    });
+    const session = await retrieveCheckoutSession('cs_abcdefgh1234');
+    vi.unstubAllGlobals();
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      `GET https://sandboxapi.kelviq.com/api/v1/customers/${USER_ID}/`,
+      'POST https://sandboxapi.kelviq.com/api/v1/customers/',
+      'POST https://sandboxapi.kelviq.com/api/v1/checkout/',
+      'GET https://sandboxapi.kelviq.com/api/v1/checkout/sessions/cs_abcdefgh1234/',
+    ]);
+    expect(calls.every((call) => call.auth === 'Bearer kq_sandbox_key')).toBe(
+      true,
+    );
+    expect(calls[1].body).toEqual({
+      customer_id: USER_ID,
+      email: 'a@example.com',
+    });
+    expect(calls[2].body).toMatchObject({
+      plan_identifier: 'case-pass',
+      charge_period: 'YEARLY',
+      customer_id: USER_ID,
+      lock_email: true,
+      plans_enabled: 'case-pass',
+      billing_periods_enabled: 'YEARLY',
+      discounts_enabled: false,
+      trial_period: 7,
+      metadata: { user_id: USER_ID, product_id: 'pass-annual' },
+    });
+    expect(checkout).toEqual({
+      url: 'https://kelviq.com/checkout/cs_abcdefgh1234/',
+      sessionId: 'cs_abcdefgh1234',
+    });
+    expect(session.customer?.customerId).toBe(USER_ID);
+    expect(session.order?.amountTotal).toBe('2.99');
+  });
+
+  it('turns Kelviq decimal amounts into minor units', () => {
+    expect(toMinorUnits('4.99')).toBe(499);
+    expect(toMinorUnits('29.99')).toBe(2999);
+    expect(toMinorUnits(0)).toBe(0);
+    expect(toMinorUnits(null)).toBeNull();
+    expect(toMinorUnits('abc')).toBeNull();
   });
 });
 

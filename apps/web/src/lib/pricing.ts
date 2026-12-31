@@ -7,12 +7,18 @@ import raw from '@/config/pricing.json';
 
 export const CURRENCIES = ['USD', 'NGN'] as const;
 export type Currency = (typeof CURRENCIES)[number];
-export type Provider = 'stripe' | 'paystack';
+export type Provider = 'stripe' | 'paystack' | 'kelviq';
+const PROVIDERS = ['stripe', 'paystack', 'kelviq'] as const;
 
 const Prices = z.object({
   USD: z.number().int().positive(),
   NGN: z.number().int().positive(),
 });
+/** Plan identifier in the Kelviq dashboard (the same in sandbox and production). */
+const KelviqPlan = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
+  .optional();
 const Product = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('pass'),
@@ -25,20 +31,20 @@ const Product = z.discriminatedUnion('kind', [
       })
       .optional(),
     prices: Prices,
+    kelviqPlan: KelviqPlan,
   }),
-  z.object({ kind: z.literal('case'), name: z.string(), prices: Prices }),
+  z.object({
+    kind: z.literal('case'),
+    name: z.string(),
+    prices: Prices,
+    kelviqPlan: KelviqPlan,
+  }),
 ]);
 const Pricing = z.object({
   graceDays: z.number().int().min(0).max(7),
   currencies: z.object({
-    USD: z.object({
-      provider: z.enum(['stripe', 'paystack']),
-      label: z.string(),
-    }),
-    NGN: z.object({
-      provider: z.enum(['stripe', 'paystack']),
-      label: z.string(),
-    }),
+    USD: z.object({ provider: z.enum(PROVIDERS), label: z.string() }),
+    NGN: z.object({ provider: z.enum(PROVIDERS), label: z.string() }),
   }),
   products: z.object({
     'pass-monthly': Product,
@@ -62,16 +68,22 @@ export const priceOf = (id: ProductId, currency: Currency) =>
   PRICING.products[id].prices[currency];
 export const providerFor = (currency: Currency): Provider =>
   PRICING.currencies[currency].provider;
+/** The Kelviq plan a product is sold under (Case Pass: one plan, monthly and yearly prices). */
+export const kelviqPlanFor = (id: ProductId): string | null =>
+  PRICING.products[id].kelviqPlan ?? null;
+/** Display name of a payment provider, for page copy. */
+export const providerName = (provider: Provider): string =>
+  ({ stripe: 'Stripe', paystack: 'Paystack', kelviq: 'Kelviq' })[provider];
 export const isProductId = (value: unknown): value is ProductId =>
   typeof value === 'string' && Object.hasOwn(PRICING.products, value);
 export const isCurrency = (value: unknown): value is Currency =>
   typeof value === 'string' &&
   (CURRENCIES as readonly string[]).includes(value);
 
-/** Free-trial days. Only Stripe checkouts support trials here; Paystack charges on day one. */
+/** Free-trial days. Stripe and Kelviq checkouts support trials; Paystack charges on day one. */
 export function trialDays(id: ProductId, currency: Currency): number {
   const productConfig = PRICING.products[id];
-  if (productConfig.kind !== 'pass' || providerFor(currency) !== 'stripe')
+  if (productConfig.kind !== 'pass' || providerFor(currency) === 'paystack')
     return 0;
   return productConfig.trialDays?.[currency] ?? 0;
 }
